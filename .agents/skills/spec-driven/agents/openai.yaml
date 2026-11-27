@@ -1,0 +1,4 @@
+interface:
+  display_name: "Spec Driven Agents"
+  short_description: "Planeje, implemente e valide em sessões separadas"
+  default_prompt: "Use $spec-driven para planejar, implementar e validar esta feature em sessões separadas (plano, implementação, validação independente), mantendo specs/STATE.md atualizado e a janela de contexto enxuta."

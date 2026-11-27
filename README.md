@@ -6,6 +6,7 @@ Agent skills for Claude Code, Codex, and other agents supported by the [`skills`
 | --- | --- |
 | [`rn-performance`](.agents/skills/rn-performance/SKILL.md) | Audits, diagnoses, and fixes React Native and Expo performance (startup/TTI, dropped frames, re-renders, lists, memory, animations, bundle size) using profiling evidence and before/after measurements. Based on an adaptation of Callstack's *Ultimate Guide to React Native Optimization 2026* (not an official Callstack skill). |
 | [`adaptive-spec-driven`](.agents/skills/adaptive-spec-driven/SKILL.md) | Spec-driven development that scales rigor to risk. Classifies each change as LOW, MEDIUM, HIGH, or CRITICAL, then sizes the spec, plan, tests, and verification to match, taking a feature from discovery to verified, committed code. |
+| [`spec-driven`](.agents/skills/spec-driven/SKILL.md) | Spec-driven development with one fresh session per phase: planning, implementation and validation never share a context window. A thin orchestrator dispatches briefs and owns `specs/STATE.md`; each feature gets a `plan.md`, an independent `validation.md`, and decisions live in ADRs. |
 
 ## Installation
 
@@ -15,6 +16,7 @@ Requires Node.js. No need to clone this repository.
 # All projects (Claude Code)
 npx skills add bewavetech/bewave-skills --skill rn-performance --agent claude-code --global --yes
 npx skills add bewavetech/bewave-skills --skill adaptive-spec-driven --agent claude-code --global --yes
+npx skills add bewavetech/bewave-skills --skill spec-driven --agent claude-code --global --yes
 ```
 
 - **One project only:** drop `--global` and run from the project root (the skill can then be committed with the repo).
@@ -57,3 +59,16 @@ Run it from the root of any project.
 ```
 
 For each change it runs discover → specify → plan → execute → verify. LOW-risk work stays inline in the chat; higher risk produces `spec.md`, `plan.md`, and `validation.md` under `.specs/features/<feature>/` and asks for approval before building. Approval covers local edits and commits only; push, deploy, and other irreversible actions always need explicit confirmation.
+
+### spec-driven
+
+Run it from the root of any project.
+
+```text
+/spec-driven init                              # writes specs/PRD.md, ARCHITECTURE.md and STATE.md
+/spec-driven plan CSV export on the reports page
+/spec-driven status                            # read-only progress and next step
+/spec-driven record an ADR for choosing Postgres
+```
+
+Each phase runs in its own fresh top-level session — planner, implementer, validator — so no phase inherits another's transcript and the context window stays small. A thin orchestrator keeps `specs/STATE.md` current and launches the session briefs; the validator is a session that never wrote the code. Everything lives in `specs/`: product in `PRD.md`, system in `ARCHITECTURE.md`, progress in `STATE.md`, and per feature a `plan.md`, an independent `validation.md` and the session briefs/reports under `features/<slug>/`. Approving a plan authorizes local edits and commits; push, deploy, shared data and anything irreversible need an explicit go-ahead.
