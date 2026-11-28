@@ -6,7 +6,7 @@ The session model is harness-agnostic: a brief file goes in, a report file comes
 
 1. **Detect the launcher.** `command -v claude`, `command -v opencode`, `<other-cli> --help`. Prefer a non-interactive mode (`-p`, `run`) that writes the final message to stdout.
 2. **Confirm the mode once.** "Each phase runs in its own session: plan → implement → validate. I'll launch `<command>` with the brief; only the report comes back. Accept?" LOW may proceed with one line; HIGH and CRITICAL wait for the answer.
-3. **Record it.** `STATE.md → Handoff`: `- **Sessions**: <tool> · per phase · <date>` and `- **Models**: plan/validate/review = <model> · implement/integrate = <model>` plus any deviation (manual, sub-agent).
+3. **Record it.** `STATE.md → Handoff`: `- **Sessions**: <tool> · per phase · <date>` and `- **Models**: <launcher> · plan/validate/review = <model> · implement/integrate = <model>` plus any deviation (manual, sub-agent). Generate briefs with the matching `--launcher` so `specs/models.json` is read from the right block.
 4. **Check the working tree.** `git status --porcelain` clean, or the uncommitted work understood and preserved.
 5. **Count the cost.** Minimum three sessions per feature, two more per fix round, plus one per parallel task. Say the number.
 

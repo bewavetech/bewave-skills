@@ -113,12 +113,18 @@ def feature_path(root: Path, slug: str) -> Path:
     return specs_root(root) / "features" / slug
 
 
+def detect_launcher() -> str | None:
+    for name in ("claude", "opencode"):
+        if shutil.which(name):
+            return name
+    return None
+
+
 def models_path(root: Path) -> Path:
     return specs_root(root) / "models.json"
 
 
-def load_models(root: Path) -> dict[str, str]:
-    """Tier → model mapping from specs/models.json, ignoring unknown tiers."""
+def read_models_file(root: Path) -> dict:
     path = models_path(root)
     if not path.is_file():
         return {}
@@ -127,42 +133,89 @@ def load_models(root: Path) -> dict[str, str]:
     except (OSError, json.JSONDecodeError) as exc:
         print(f"WARN: {path.relative_to(root)} is not valid JSON ({exc}).")
         return {}
-    tiers = data.get("models", data) if isinstance(data, dict) else {}
-    if not isinstance(tiers, dict):
+    return data if isinstance(data, dict) else {}
+
+
+def model_block(data: dict, launcher: str | None) -> dict[str, str]:
+    """Tier → model for one launcher; a flat file acts as the default block."""
+    launchers = data.get("launchers")
+    if isinstance(launchers, dict):
+        block = launchers.get(launcher) if launcher else None
+        if not isinstance(block, dict):
+            block = launchers.get("default") or {}
+    elif "models" in data or any(tier in data for tier in MODEL_TIERS):
+        block = data.get("models", data)
+    else:
+        block = {}
+    if not isinstance(block, dict):
         return {}
     return {
         tier: value.strip()
-        for tier, value in tiers.items()
+        for tier, value in block.items()
         if tier in MODEL_TIERS and isinstance(value, str) and value.strip()
     }
 
 
-def write_models(root: Path, mapping: dict[str, str]) -> int:
+def load_models(root: Path, launcher: str | None = None) -> dict[str, str]:
+    """Tier → model for the launcher, falling back to the default block."""
+    return model_block(read_models_file(root), launcher)
+
+
+def write_models(root: Path, mapping: dict[str, str], launcher: str | None) -> int:
     path = models_path(root)
+    data = read_models_file(root)
+    if not isinstance(data.get("launchers"), dict):
+        flat = model_block(data, None)
+        data = {"launchers": {}}
+        if flat:
+            data["launchers"]["default"] = flat
+    launchers = data["launchers"]
+    key = launcher or "default"
+    block = launchers.get(key)
+    merged = dict(block) if isinstance(block, dict) else {}
+    merged.update(mapping)
+    launchers[key] = {tier: merged[tier] for tier in MODEL_TIERS if merged.get(tier)}
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"models": {tier: mapping[tier] for tier in MODEL_TIERS if mapping.get(tier)}}
-    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    print(f"Wrote {path.relative_to(root)}")
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    print(f"Wrote {path.relative_to(root)} ({key})")
     return 0
 
 
-def models_command(root: Path, action: str | None, overrides: dict[str, str]) -> int:
+def models_command(
+    root: Path, action: str | None, overrides: dict[str, str], launcher: str | None
+) -> int:
     path = models_path(root)
-    current = load_models(root)
+    data = read_models_file(root)
+    target = launcher or detect_launcher()
 
     if action in ("init", "set") or (overrides and action is None):
-        if action == "init" and not path.exists() and shutil.which("claude"):
+        current = model_block(data, target)
+        if action == "init" and not current and (target or "claude") == "claude":
             current = dict(DEFAULT_CLAUDE_MODELS)
         current.update(overrides)
         if not current:
-            print("ERROR: no model to record. Pass --plan, --implement, --validate, --review, --integrate.")
+            print(
+                "ERROR: no model to record. Pass --launcher and "
+                "--plan/--implement/--validate/--review/--integrate."
+            )
             return 1
-        return write_models(root, current)
+        return write_models(root, current, target)
 
     if action not in (None, "show"):
         print("ERROR: models takes 'init', 'set' or nothing to show the mapping.")
         return 1
 
+    blocks = data.get("launchers")
+    if isinstance(blocks, dict) and blocks:
+        for name, block in blocks.items():
+            if not isinstance(block, dict):
+                continue
+            print(f"[{name}]")
+            for tier, intent in MODEL_TIERS.items():
+                print(f"  {tier:<10} {intent:<13} {block.get(tier, '(launcher default)')}")
+        return 0
+
+    current = model_block(data, None)
     if not current:
         print(f"No {path.relative_to(root)}. Run `specs.py models init`.")
         return 1
@@ -279,10 +332,21 @@ def validate(root: Path) -> int:
             "(run `specs.py models init`)"
         )
     else:
-        mapped = load_models(root)
-        for tier in MODEL_TIERS:
-            if not mapped.get(tier):
-                warnings.append(f"specs/models.json: no model for '{tier}'")
+        data = read_models_file(root)
+        blocks = data.get("launchers")
+        if isinstance(blocks, dict) and blocks:
+            for name, block in blocks.items():
+                mapped = model_block(data, name)
+                missing = [tier for tier in MODEL_TIERS if not mapped.get(tier)]
+                if missing:
+                    warnings.append(
+                        f"specs/models.json [{name}]: no model for {', '.join(missing)}"
+                    )
+        else:
+            mapped = model_block(data, None)
+            missing = [tier for tier in MODEL_TIERS if not mapped.get(tier)]
+            if missing:
+                warnings.append(f"specs/models.json: no model for {', '.join(missing)}")
 
     # Project documents: structure and placeholders.
     doc_sections = {
@@ -444,6 +508,7 @@ def create_session(
     diff: str | None = None,
     request: str | None = None,
     force: bool = False,
+    launcher: str | None = None,
 ) -> int:
     if phase not in SESSION_PHASES:
         print(f"ERROR: phase must be one of {', '.join(SESSION_PHASES)}.")
@@ -484,9 +549,11 @@ def create_session(
     slug_path = f"specs/features/{slug}"
     report_rel = report_path.relative_to(root)
 
-    model = load_models(root).get(phase, "")
+    launcher = launcher or detect_launcher()
+    model = load_models(root, launcher).get(phase, "")
     tier = MODEL_TIERS[phase]
-    model_label = f"{model} ({tier} tier)" if model else f"launcher default ({tier} tier)"
+    where = f"{tier} tier, {launcher}" if launcher else f"{tier} tier"
+    model_label = f"{model} ({where})" if model else f"launcher default ({where})"
 
     if phase == "plan":
         role = "planner — decide what to build; you will not implement or validate"
@@ -629,21 +696,22 @@ Next: fix round | record"""
     print(f"Report expected: {report_rel}")
     print(f"Model: {model_label}")
     if not model:
+        name = launcher or "default"
         print(
-            f"WARN: specs/models.json has no '{phase}' entry; the launcher default applies. "
-            "Run `specs.py models init` to pin the tiers."
+            f"WARN: specs/models.json has no '{phase}' model for [{name}]; "
+            "the launcher default applies. Run `specs.py models init` to pin the tiers."
         )
     mode = "acceptEdits"
     allowed = allowed_tools(facts["gates"])
     model_flag = f"--model {model} " if model else ""
-    if shutil.which("claude"):
+    if launcher == "claude":
         print("\nLaunch (Claude Code, fresh session):")
         print(
             f'claude -p "$(cat {brief_path.relative_to(root)})" --add-dir . '
             f'{model_flag}--permission-mode {mode} --allowedTools "{allowed}" '
             f"--output-format text > {report_rel}"
         )
-    elif shutil.which("opencode"):
+    elif launcher == "opencode":
         print("\nLaunch (OpenCode, fresh session):")
         print(f'opencode run "$(cat {brief_path.relative_to(root)})" {model_flag}> {report_rel}')
     else:
@@ -803,6 +871,10 @@ def main() -> int:
     parser.add_argument("--diff", help="diff range for a validate/review brief")
     parser.add_argument("--request", help="verbatim feature request for a plan brief")
     parser.add_argument("--force", action="store_true", help="overwrite an existing brief")
+    parser.add_argument(
+        "--launcher",
+        help="launch tool whose model mapping to use (claude, opencode, ...); default: detect",
+    )
     parser.add_argument("--plan", help="model for the plan phase (specs.py models)")
     parser.add_argument("--implement", help="model for the implement phase (specs.py models)")
     parser.add_argument("--validate", help="model for the validate phase (specs.py models)")
@@ -831,6 +903,7 @@ def main() -> int:
             diff=args.diff,
             request=args.request,
             force=args.force,
+            launcher=args.launcher,
         )
     if args.command == "digest":
         return digest(root, args.value)
@@ -840,7 +913,7 @@ def main() -> int:
         return new_adr(root, args.value)
     if args.command == "models":
         overrides = {tier: getattr(args, tier) for tier in MODEL_TIERS if getattr(args, tier)}
-        return models_command(root, args.value, overrides)
+        return models_command(root, args.value, overrides, args.launcher)
     return status(root)
 
 

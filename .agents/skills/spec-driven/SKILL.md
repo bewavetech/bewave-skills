@@ -43,7 +43,7 @@ specs/
 ├── PRD.md                     # product: users, problems, scope, success
 ├── ARCHITECTURE.md            # system as it exists: modules, data, integrations
 ├── STATE.md                   # progress: current, completed, next, backlog, handoff
-├── models.json                # model per phase tier (see Model policy)
+├── models.json                # model per phase tier and launcher (see Model policy)
 ├── features/
 │   └── <slug>/
 │       ├── plan.md            # spec + ACs + design + tasks + gates
@@ -88,8 +88,19 @@ Each phase runs on the cheapest model that can do the job, pinned in `specs/mode
 | **review** | strongest | adversarial, CRITICAL only |
 | **integrate** | intermediate | mechanical merges, no new behavior |
 
-- `specs.py models init` writes the file (with Claude Code on `PATH`: plan/validate/review = `opus`, implement/integrate = `sonnet`). `specs.py models set --implement <model>` overrides one tier; `specs.py models` prints the mapping.
-- `specs.py session` embeds the model in the brief and in the printed launch command (`--model`). No entry for a phase → the launcher default applies, with a warning.
+- The file is keyed by launcher, because model ids do not travel between tools:
+
+  ```json
+  {
+    "launchers": {
+      "claude":   { "plan": "opus", "implement": "sonnet", "validate": "opus", "review": "opus", "integrate": "sonnet" },
+      "opencode": { "plan": "deepseek/deepseek-v4-pro", "implement": "deepseek/deepseek-flash", "validate": "deepseek/deepseek-v4-pro", "review": "deepseek/deepseek-v4-pro", "integrate": "deepseek/deepseek-flash" }
+    }
+  }
+  ```
+
+- `specs.py models init` writes the block for the detected launcher (Claude Code defaults: plan/validate/review = `opus`, implement/integrate = `sonnet`). `specs.py models set --launcher opencode --implement <model>` updates one tier; `specs.py models` prints every block.
+- `specs.py session <slug> <phase> [--launcher <tool>]` uses that launcher's block (detected when omitted), embeds the model in the brief and in the printed launch command (`--model`). A launcher without a block falls back to `default`, with a warning. A flat `{"models": …}` file still works as the default block.
 - Resolve the mapping once per project at preflight and record it in `STATE.md → Handoff`. Changing a tier mid-feature is a deviation: say it and record it.
 - The tier is advisory to the harness, never to the process. A cheaper implementer changes cost, not the independence of the validator.
 
