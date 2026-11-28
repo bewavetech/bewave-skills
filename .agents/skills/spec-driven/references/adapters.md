@@ -6,7 +6,7 @@ The session model is harness-agnostic: a brief file goes in, a report file comes
 
 1. **Detect the launcher.** `command -v claude`, `command -v opencode`, `<other-cli> --help`. Prefer a non-interactive mode (`-p`, `run`) that writes the final message to stdout.
 2. **Confirm the mode once.** "Each phase runs in its own session: plan → implement → validate. I'll launch `<command>` with the brief; only the report comes back. Accept?" LOW may proceed with one line; HIGH and CRITICAL wait for the answer.
-3. **Record it.** `STATE.md → Handoff`: `- **Sessions**: <tool> · per phase · <date>` plus any deviation (manual, sub-agent).
+3. **Record it.** `STATE.md → Handoff`: `- **Sessions**: <tool> · per phase · <date>` and `- **Models**: plan/validate/review = <model> · implement/integrate = <model>` plus any deviation (manual, sub-agent).
 4. **Check the working tree.** `git status --porcelain` clean, or the uncommitted work understood and preserved.
 5. **Count the cost.** Minimum three sessions per feature, two more per fix round, plus one per parallel task. Say the number.
 
@@ -55,7 +55,7 @@ claude -p "$(cat specs/features/<slug>/sessions/02-implement.md)" \
 - `-p` / `--print` runs headless and prints the final message; the brief also writes the report file, so a truncated stdout is survivable.
 - **`--allowedTools` is not optional for a phase that runs gates.** A headless run has nobody to answer a permission prompt; an unlisted `Bash` command is denied and the phase stalls. `specs.py session` prints a command pre-filled with the plan's gate binaries and the safe `git` verbs. Add any extra tool the task needs, nothing more.
 - `--add-dir .` keeps the project in scope when the session starts elsewhere.
-- `--model <alias>` per tier: high reasoning for planning and HIGH/CRITICAL implementation; mid-to-high for validation; never the cheapest for a validator.
+- `--model <alias>` comes from `specs/models.json` ([SKILL.md → Model policy](../SKILL.md#model-policy)): strongest for plan, validate and review; intermediate for implement and integrate. `specs.py session` prints the command with the right flag; do not retype it by hand.
 - `--append-system-prompt "You are a phase session. Follow <brief path>."` only if the prompt wrapper needs it.
 - **Long phases:** run the command as a background process in the harness and wait for its completion notification; do not poll. `claude --bg -p ...` prints a session id usable with `claude logs <id>`, `claude attach`, `claude stop`.
 - **Crash/timeout:** `claude --resume <session-id> -p "Continue the brief. Write the report."` — same phase only.
@@ -73,6 +73,7 @@ opencode run "$(cat specs/features/<slug>/sessions/02-implement.md)" \
 ```
 
 - Verify the flags with `opencode run --help` in the installed version (`--model`, `--agent`, `--session`, `--continue`, `--format` vary by release).
+- `--model` needs a real `provider/model` id; the tier names are not portable across providers. Resolve `strongest` and `intermediate` once at preflight (`opencode models`) and store the ids in `specs/models.json`.
 - `opencode run` uses the project's configured permissions. A headless run can stall on an unanswered prompt: run it in the foreground, or pre-authorize the commands the plan's gates use.
 - To continue an interrupted phase: the same command with `--continue` or `--session <id>`, same phase only.
 - In the desktop app without a CLI on `PATH`, use the manual adapter.
@@ -124,7 +125,7 @@ Before every launch:
 - [ ] Phase-specific permission mode; no `bypassPermissions`.
 - [ ] Working directory = project root; correct branch and worktree.
 - [ ] Fresh session: no `--resume` or `--continue` from another phase.
-- [ ] Risk tier and model chosen; cost one-liner given to the user.
+- [ ] Risk tier and model chosen from `specs/models.json`; cost one-liner given to the user.
 
 After every launch:
 

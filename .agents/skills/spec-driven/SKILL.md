@@ -43,6 +43,7 @@ specs/
 ├── PRD.md                     # product: users, problems, scope, success
 ├── ARCHITECTURE.md            # system as it exists: modules, data, integrations
 ├── STATE.md                   # progress: current, completed, next, backlog, handoff
+├── models.json                # model per phase tier (see Model policy)
 ├── features/
 │   └── <slug>/
 │       ├── plan.md            # spec + ACs + design + tasks + gates
@@ -74,6 +75,23 @@ specs/
 | **Integrator** | fresh session, parallel waves only | wave branches, reports | merged tree | Merges only |
 
 The orchestrator dispatches, integrates, records and talks to the user. Independence is the point: no session approves its own work.
+
+## Model policy
+
+Each phase runs on the cheapest model that can do the job, pinned in `specs/models.json`:
+
+| Phase | Tier | Why |
+| --- | --- | --- |
+| **plan** | strongest | the plan is the contract; a weak plan poisons the code and the validation |
+| **implement** | intermediate | executes a fixed contract, one task at a time |
+| **validate** | strongest | must find what the implementer missed; never the cheapest |
+| **review** | strongest | adversarial, CRITICAL only |
+| **integrate** | intermediate | mechanical merges, no new behavior |
+
+- `specs.py models init` writes the file (with Claude Code on `PATH`: plan/validate/review = `opus`, implement/integrate = `sonnet`). `specs.py models set --implement <model>` overrides one tier; `specs.py models` prints the mapping.
+- `specs.py session` embeds the model in the brief and in the printed launch command (`--model`). No entry for a phase → the launcher default applies, with a warning.
+- Resolve the mapping once per project at preflight and record it in `STATE.md → Handoff`. Changing a tier mid-feature is a deviation: say it and record it.
+- The tier is advisory to the harness, never to the process. A cheaper implementer changes cost, not the independence of the validator.
 
 ## Workflow
 
@@ -151,6 +169,7 @@ Run from the project root: `python3 <skill-dir>/scripts/specs.py <command>`.
 | generating a phase brief | `session <slug> <phase>` |
 | reading progress without opening artifacts | `digest <slug>` |
 | recording a decision | `new-adr "<title>"` |
+| pinning the phase models | `models init` · `models set --implement <model>` |
 | status | `status` |
 
 A non-zero exit means stop and fix. Without code execution, apply the same checks by reading the artifacts and say so.

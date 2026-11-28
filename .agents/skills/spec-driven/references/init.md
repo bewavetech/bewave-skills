@@ -55,8 +55,11 @@ Order: `ARCHITECTURE.md` → `PRD.md` → `STATE.md`.
 | `specs/PRD.md` | Users, problems, goals, capabilities, non-goals, success metrics, constraints | [PRD.md](../assets/templates/PRD.md) |
 | `specs/ARCHITECTURE.md` | Modules, data flow, persistence, auth, integrations, conventions | [ARCHITECTURE.md](../assets/templates/ARCHITECTURE.md) |
 | `specs/STATE.md` | Progress: current, completed, next, backlog, handoff | [STATE.md](../assets/templates/STATE.md) |
+| `specs/models.json` | Model per phase tier: strongest for plan/validate/review, intermediate for implement/integrate | `specs.py models init` |
 
 Also create empty `specs/features/` and `specs/ADRs/` (keep them with a `.gitkeep` only if the project tracks empty dirs). Each feature gets `sessions/` on demand via `specs.py session`.
+
+Run `python3 <skill-dir>/scripts/specs.py models init`, show the mapping and confirm it with the user. `init` only detects the launcher; the tier names must be real models for it.
 
 Rules:
 

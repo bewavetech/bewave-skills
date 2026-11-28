@@ -9,6 +9,8 @@ Usage:
                         [--request TEXT] [--force] [--root PATH]
     python3 specs.py digest [slug] [--root PATH]
     python3 specs.py new-adr "<title>" [--root PATH]
+    python3 specs.py models [init|set] [--plan M] [--implement M]
+                        [--validate M] [--review M] [--integrate M] [--root PATH]
     python3 specs.py status [--root PATH]
 
 Exit codes: 0 ok, 1 errors (warnings do not fail).
@@ -17,6 +19,7 @@ Exit codes: 0 ok, 1 errors (warnings do not fail).
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import shutil
 import sys
@@ -40,6 +43,24 @@ ARCH_SECTIONS = ("Overview", "Modules", "Data Flow")
 VALIDATION_SECTIONS = ("Gate", "Acceptance Criteria Evidence", "Discrimination", "Findings")
 ADR_SECTIONS = ("Context", "Decision", "Consequences")
 SESSION_PHASES = ("plan", "implement", "validate", "integrate", "review")
+
+# Model tiers per phase: the plan is the contract, so planning and judging it
+# get the strongest model available; implementation follows a fixed contract
+# and runs on an intermediate model. See SKILL.md → Model policy.
+MODEL_TIERS = {
+    "plan": "strongest",
+    "implement": "intermediate",
+    "validate": "strongest",
+    "review": "strongest",
+    "integrate": "intermediate",
+}
+DEFAULT_CLAUDE_MODELS = {
+    "plan": "opus",
+    "implement": "sonnet",
+    "validate": "opus",
+    "review": "opus",
+    "integrate": "sonnet",
+}
 
 ADR_RE = re.compile(r"^ADR-(\d{3})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$")
 AC_RE = re.compile(r"^\|\s*(F-\d{2,})\s*\|", re.MULTILINE)
@@ -90,6 +111,64 @@ def specs_root(root: Path) -> Path:
 
 def feature_path(root: Path, slug: str) -> Path:
     return specs_root(root) / "features" / slug
+
+
+def models_path(root: Path) -> Path:
+    return specs_root(root) / "models.json"
+
+
+def load_models(root: Path) -> dict[str, str]:
+    """Tier → model mapping from specs/models.json, ignoring unknown tiers."""
+    path = models_path(root)
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(read(path))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"WARN: {path.relative_to(root)} is not valid JSON ({exc}).")
+        return {}
+    tiers = data.get("models", data) if isinstance(data, dict) else {}
+    if not isinstance(tiers, dict):
+        return {}
+    return {
+        tier: value.strip()
+        for tier, value in tiers.items()
+        if tier in MODEL_TIERS and isinstance(value, str) and value.strip()
+    }
+
+
+def write_models(root: Path, mapping: dict[str, str]) -> int:
+    path = models_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"models": {tier: mapping[tier] for tier in MODEL_TIERS if mapping.get(tier)}}
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    print(f"Wrote {path.relative_to(root)}")
+    return 0
+
+
+def models_command(root: Path, action: str | None, overrides: dict[str, str]) -> int:
+    path = models_path(root)
+    current = load_models(root)
+
+    if action in ("init", "set") or (overrides and action is None):
+        if action == "init" and not path.exists() and shutil.which("claude"):
+            current = dict(DEFAULT_CLAUDE_MODELS)
+        current.update(overrides)
+        if not current:
+            print("ERROR: no model to record. Pass --plan, --implement, --validate, --review, --integrate.")
+            return 1
+        return write_models(root, current)
+
+    if action not in (None, "show"):
+        print("ERROR: models takes 'init', 'set' or nothing to show the mapping.")
+        return 1
+
+    if not current:
+        print(f"No {path.relative_to(root)}. Run `specs.py models init`.")
+        return 1
+    for tier, intent in MODEL_TIERS.items():
+        print(f"{tier:<10} {intent:<13} {current.get(tier, '(launcher default)')}")
+    return 0
 
 
 def plan_facts(text: str) -> dict:
@@ -193,6 +272,17 @@ def validate(root: Path) -> int:
     for name in ("features", "ADRs"):
         if not (specs / name).is_dir():
             errors.append(f"missing directory specs/{name}/")
+
+    if not models_path(root).is_file():
+        warnings.append(
+            "specs/models.json missing: phases fall back to the launcher default "
+            "(run `specs.py models init`)"
+        )
+    else:
+        mapped = load_models(root)
+        for tier in MODEL_TIERS:
+            if not mapped.get(tier):
+                warnings.append(f"specs/models.json: no model for '{tier}'")
 
     # Project documents: structure and placeholders.
     doc_sections = {
@@ -394,6 +484,10 @@ def create_session(
     slug_path = f"specs/features/{slug}"
     report_rel = report_path.relative_to(root)
 
+    model = load_models(root).get(phase, "")
+    tier = MODEL_TIERS[phase]
+    model_label = f"{model} ({tier} tier)" if model else f"launcher default ({tier} tier)"
+
     if phase == "plan":
         role = "planner — decide what to build; you will not implement or validate"
         title = "Plan"
@@ -513,6 +607,7 @@ Next: fix round | record"""
         SLUG=slug,
         ROOT=str(root),
         SEQ=f"{seq:02d}",
+        MODEL=model_label,
         REPORT=str(report_rel),
         READS=reads,
         STEPS=steps,
@@ -532,18 +627,25 @@ Next: fix round | record"""
 
     print(f"Created {brief_path.relative_to(root)} (session {seq:02d})")
     print(f"Report expected: {report_rel}")
+    print(f"Model: {model_label}")
+    if not model:
+        print(
+            f"WARN: specs/models.json has no '{phase}' entry; the launcher default applies. "
+            "Run `specs.py models init` to pin the tiers."
+        )
     mode = "acceptEdits"
     allowed = allowed_tools(facts["gates"])
+    model_flag = f"--model {model} " if model else ""
     if shutil.which("claude"):
         print("\nLaunch (Claude Code, fresh session):")
         print(
             f'claude -p "$(cat {brief_path.relative_to(root)})" --add-dir . '
-            f'--permission-mode {mode} --allowedTools "{allowed}" '
+            f'{model_flag}--permission-mode {mode} --allowedTools "{allowed}" '
             f"--output-format text > {report_rel}"
         )
     elif shutil.which("opencode"):
         print("\nLaunch (OpenCode, fresh session):")
-        print(f'opencode run "$(cat {brief_path.relative_to(root)})" > {report_rel}')
+        print(f'opencode run "$(cat {brief_path.relative_to(root)})" {model_flag}> {report_rel}')
     else:
         print("\nNo CLI detected. Open a new session in the project and execute the brief.")
     print("Announce the launch in one line; read only the report when it finishes.")
@@ -691,7 +793,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="specs.py", description=__doc__)
     parser.add_argument(
         "command",
-        choices=("validate", "new-feature", "new-adr", "session", "digest", "status"),
+        choices=("validate", "new-feature", "new-adr", "session", "digest", "models", "status"),
     )
     parser.add_argument("value", nargs="?", help="feature slug, phase or ADR title")
     parser.add_argument("value2", nargs="?", help="phase for 'session'")
@@ -701,6 +803,11 @@ def main() -> int:
     parser.add_argument("--diff", help="diff range for a validate/review brief")
     parser.add_argument("--request", help="verbatim feature request for a plan brief")
     parser.add_argument("--force", action="store_true", help="overwrite an existing brief")
+    parser.add_argument("--plan", help="model for the plan phase (specs.py models)")
+    parser.add_argument("--implement", help="model for the implement phase (specs.py models)")
+    parser.add_argument("--validate", help="model for the validate phase (specs.py models)")
+    parser.add_argument("--review", help="model for the review phase (specs.py models)")
+    parser.add_argument("--integrate", help="model for the integrate phase (specs.py models)")
     parser.add_argument("--root", default=".", help="project root (default: current directory)")
     args = parser.parse_args()
     root = Path(args.root).resolve()
@@ -731,6 +838,9 @@ def main() -> int:
         if not args.value:
             parser.error("new-adr requires a title")
         return new_adr(root, args.value)
+    if args.command == "models":
+        overrides = {tier: getattr(args, tier) for tier in MODEL_TIERS if getattr(args, tier)}
+        return models_command(root, args.value, overrides)
     return status(root)
 
 

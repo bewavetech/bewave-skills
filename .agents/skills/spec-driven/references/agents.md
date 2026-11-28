@@ -98,13 +98,13 @@ The validator session runs in the real tree for reading and in a scratch copy fo
 
 ## Model tier
 
-Advisory, chosen per session when the adapter allows `--model`:
+Read from `specs/models.json`, resolved once per project at preflight:
 
-- planner and implementer on HIGH/CRITICAL core tasks: high reasoning;
-- validator and adversarial reviewer: mid-to-high, never the cheapest;
-- integrator and mechanical workers (wiring, config, settled CRUD): faster models.
+- plan, validate and review: the strongest model available;
+- implement and integrate: an intermediate model;
+- sub-agent fallback: same tier as the phase it replaces, passed as the sub-agent's `model`.
 
-No gate depends on the model choice. Record the tier in `STATE.md → Handoff` only if it deviates from the project default.
+No gate depends on the model choice. A deviation (e.g. the strongest model is rate-limited) goes in the launch line and in `STATE.md → Handoff`.
 
 ## Anti-patterns
 

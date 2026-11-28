@@ -4,6 +4,7 @@
 - **Feature**: `{{SLUG}}`
 - **Project root**: `{{ROOT}}`
 - **Session**: {{SEQ}} (feature sequence)
+- **Model**: {{MODEL}}
 - **Report**: write `{{REPORT}}` before you finish, then repeat its content as your final message.
 
 You are a fresh session. The previous phase's conversation does not exist for you.
